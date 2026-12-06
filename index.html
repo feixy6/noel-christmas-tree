@@ -173,12 +173,12 @@ renderer.setClearColor(0x000000, 1);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
-camera.position.set(0, 5.4, 16.4);
+camera.position.set(0, 5.4, 17.6);
 camera.lookAt(0, 4.7, 0);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.5, 0.22);
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.35, 0.55);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -323,10 +323,10 @@ function treeColor(rFrac) {
 
 /* ---- tree body: dense glitter ---- */
 const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
-const TREE_COUNT = isMobile ? 20000 : 34000;
-const treeMat = pointsMaterial(T_GATHER);
+const TREE_COUNT = isMobile ? 18000 : 30000;
+const treeMat = pointsMaterial(T_GATHER, null, 0.62);
 const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
-  const tf = Math.pow(Math.random(), 0.75);
+  const tf = Math.pow(Math.random(), 1.15);
   const y = tf * TREE_H;
   const maxR = treeRadius(tf);
   const surface = Math.random() < 0.55;
@@ -336,8 +336,10 @@ const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
   o.tx = Math.cos(a) * r; o.ty = y + (Math.random() - 0.5) * 0.14; o.tz = Math.sin(a) * r;
   const st = helixArr(Math.random(), 0.45);
   o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
-  o.col = treeColor(rFrac);
-  o.size = 0.5 + Math.random() * 0.85;
+  const base = treeColor(rFrac);
+  const cd = 1 - 0.45 * tf * tf;
+  o.col = [base[0] * cd, base[1] * cd, base[2] * cd];
+  o.size = (0.5 + Math.random() * 0.85) * (1 - 0.3 * tf);
   o.delay = Math.random() * 2600;
   o.dur = 2400 + Math.random() * 1800;
 });
@@ -367,7 +369,7 @@ world.add(starPts);
 
 /* ---- volumetric glows ---- */
 const coreGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9fd0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-const coreGlow = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), coreGlowMat);
+const coreGlow = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 8.5), coreGlowMat);
 coreGlow.position.set(0, TREE_H * 0.48, -1.6);
 world.add(coreGlow);
 const groundGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9fd0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -439,7 +441,7 @@ function inHeart(x, y) {
   }
   return inside;
 }
-const HEART_SCALE = 0.052, HEART_Y = TREE_H + 0.62;
+const HEART_SCALE = 0.052, HEART_Y = TREE_H + 0.52;
 const heartMat = pointsMaterial(T_HEART, starTex);
 const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
   let x = 0, y = 0;
@@ -525,7 +527,7 @@ function layout() {
   camera.updateProjectionMatrix();
   const wide = w >= 900;
   world.position.x = wide ? -1.15 : 0;
-  world.position.y = wide ? -0.55 : 0.35;
+  world.position.y = wide ? -0.8 : 0.35;
   world.scale.setScalar(wide ? 1 : Math.min(1, (w / h) * 1.25));
   for (const m of [treeMat, starMat, ribbonSparkMat, heartMat]) m.uniforms.uPR.value = pr;
 }
@@ -564,7 +566,7 @@ function animate(now) {
   }
 
   // glows + gift
-  coreGlowMat.opacity = NO_GLOW ? 0 : 0.22 * clamp01((t - T_GATHER) / 5000);
+  coreGlowMat.opacity = NO_GLOW ? 0 : 0.15 * clamp01((t - T_GATHER) / 5000);
   groundGlowMat.opacity = NO_GLOW ? 0 : 0.4 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   const gp = clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   for (const m of giftMats) m.opacity = gp;
