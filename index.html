@@ -178,7 +178,7 @@ camera.lookAt(0, 4.7, 0);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.95, 0.55, 0.05);
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.85, 0.5, 0.22);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -246,16 +246,17 @@ const VERT = [
 ].join('\n');
 const FRAG = [
   'uniform sampler2D uMap;',
+  'uniform float uDim;',
   'varying vec3 vColor;',
   'varying float vAlpha;',
   'void main() {',
   '  vec4 tex = texture2D(uMap, gl_PointCoord);',
-  '  gl_FragColor = vec4(vColor, 1.0) * tex * vAlpha;',
+  '  gl_FragColor = vec4(vColor * uDim, 1.0) * tex * vAlpha;',
   '}'
 ].join('\n');
-function pointsMaterial(startMs, tex) {
+function pointsMaterial(startMs, tex, dim) {
   return new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 }, uStart: { value: startMs }, uPR: { value: 1 }, uMap: { value: tex || softTex } },
+    uniforms: { uTime: { value: 0 }, uStart: { value: startMs }, uPR: { value: 1 }, uMap: { value: tex || softTex }, uDim: { value: dim || 0.8 } },
     vertexShader: VERT, fragmentShader: FRAG,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
@@ -322,7 +323,7 @@ function treeColor(rFrac) {
 
 /* ---- tree body: dense glitter ---- */
 const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
-const TREE_COUNT = isMobile ? 24000 : 42000;
+const TREE_COUNT = isMobile ? 20000 : 34000;
 const treeMat = pointsMaterial(T_GATHER);
 const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
   const tf = Math.pow(Math.random(), 0.75);
@@ -365,11 +366,11 @@ starPts.frustumCulled = false;
 world.add(starPts);
 
 /* ---- volumetric glows ---- */
-const coreGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
-const coreGlow = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), coreGlowMat);
+const coreGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9fd0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const coreGlow = new THREE.Mesh(new THREE.PlaneGeometry(9.5, 9.5), coreGlowMat);
 coreGlow.position.set(0, TREE_H * 0.48, -1.6);
 world.add(coreGlow);
-const groundGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const groundGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9fd0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
 const groundGlow = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 10.5), groundGlowMat);
 groundGlow.rotation.x = -Math.PI / 2;
 groundGlow.position.y = 0.02;
@@ -458,7 +459,7 @@ const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
 const heartPts = new THREE.Points(heartGeo, heartMat);
 heartPts.frustumCulled = false;
 world.add(heartPts);
-const heartGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const heartGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, color: 0xff9fd0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
 const heartGlow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), heartGlowMat);
 heartGlow.position.set(0, HEART_Y, -0.4);
 world.add(heartGlow);
@@ -506,6 +507,11 @@ const snowMat = new THREE.PointsMaterial({ size: 0.09, map: softTex, transparent
 const snow = new THREE.Points(snowGeo, snowMat);
 snow.frustumCulled = false;
 scene.add(snow);
+
+/* diagnostic switches: ?glow=0 hides all glow planes, ?bloom=0 disables bloom */
+const FX = new URLSearchParams(location.search);
+if (FX.get('bloom') === '0') bloom.enabled = false;
+const NO_GLOW = FX.get('glow') === '0';
 
 /* ================= layout / resize ================= */
 function layout() {
@@ -558,8 +564,8 @@ function animate(now) {
   }
 
   // glows + gift
-  coreGlowMat.opacity = 0.34 * clamp01((t - T_GATHER) / 5000);
-  groundGlowMat.opacity = 0.55 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
+  coreGlowMat.opacity = NO_GLOW ? 0 : 0.22 * clamp01((t - T_GATHER) / 5000);
+  groundGlowMat.opacity = NO_GLOW ? 0 : 0.4 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   const gp = clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   for (const m of giftMats) m.opacity = gp;
 
@@ -570,7 +576,7 @@ function animate(now) {
   ribbonInner.geometry.setDrawRange(0, rCount);
 
   // heart glow
-  heartGlowMat.opacity = 0.5 * clamp01((t - T_HEART - 900) / 1500);
+  heartGlowMat.opacity = NO_GLOW ? 0 : 0.5 * clamp01((t - T_HEART - 900) / 1500);
 
   // snow
   const arr = snowGeo.attributes.position.array;
