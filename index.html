@@ -9,8 +9,8 @@
   html, body { width:100%; height:100%; overflow:hidden; background:#000; }
   body { font-family:"PingFang SC","Microsoft YaHei",sans-serif; -webkit-user-select:none; user-select:none; }
   #scene { position:fixed; inset:0; display:block; cursor:pointer; }
+  #nogl { position:fixed; inset:0; display:none; place-items:center; color:#ffc2dd; font-size:15px; z-index:9; text-align:center; padding:20px; }
 
-  /* ---------- code editor ---------- */
   #editor {
     position:fixed; top:22px; left:26px; z-index:5;
     font-family:"SF Mono","Cascadia Code",Consolas,"Courier New",monospace;
@@ -27,7 +27,6 @@
   #cursor { display:inline-block; width:8px; height:1.05em; background:#f5f0fa; vertical-align:text-bottom; animation:blink 1s steps(1) infinite; }
   @keyframes blink { 50% { opacity:0; } }
 
-  /* ---------- blessing card ---------- */
   #card {
     position:fixed; z-index:5; right:6%; top:24%; width:31%; max-width:430px;
     text-align:left; color:#fff; pointer-events:none;
@@ -65,9 +64,16 @@
     #card .mc { white-space:normal; }
   }
 </style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
 </head>
 <body>
 <canvas id="scene"></canvas>
+<div id="nogl">这个页面需要 WebGL 才能播放，<br>换个浏览器打开试试（推荐 Chrome）。</div>
 
 <div id="editor"><span class="fname">noel.js</span>
 <div id="code"></div></div>
@@ -82,7 +88,7 @@
 
 <script>
 'use strict';
-/* ================= params (customisable via URL) ================= */
+/* ================= params ================= */
 const qs = new URLSearchParams(location.search);
 const TO_NAME = (qs.get('to') || '亲爱的你').slice(0, 30);
 const MSG = (qs.get('msg') || '圣诞快乐！\n但愿这个冬天，爱与好运同在，\n在无法预料的未来里，\n我们平安就好。\n祝眉目舒展，顺问冬安。').slice(0, 300);
@@ -116,342 +122,480 @@ function highlight(line) {
 const codeEl = document.getElementById('code');
 const cursorEl = document.createElement('span');
 cursorEl.id = 'cursor';
-let typedLines = [];       // finished lines (html)
-let curLineHtml = '';      // current line partial html
-function renderCode() {
+const TYPE_START = [300, 1100, 1900, 2500, 3300, 4300, 5300, 6300, 7300, 8600, 9600, 11200, 14200];
+const CHAR_MS = 34;
+function updateTyping(t) {
   let html = '';
-  for (let i = 0; i < typedLines.length; i++) {
-    html += '<span class="ln">' + (i + 1) + '</span>' + typedLines[i] + '\n';
-  }
-  if (curLineHtml !== null) {
-    html += '<span class="ln">' + (typedLines.length + 1) + '</span>' + curLineHtml;
+  for (let i = 0; i < CODE_LINES.length; i++) {
+    const raw = CODE_LINES[i], start = TYPE_START[i];
+    if (t < start) break;
+    const n = Math.floor((t - start) / CHAR_MS);
+    if (n >= raw.length) {
+      html += '<span class="ln">' + (i + 1) + '</span>' + highlight(raw) + '\n';
+    } else {
+      html += '<span class="ln">' + (i + 1) + '</span>' + highlight(raw.slice(0, n));
+      break;
+    }
   }
   codeEl.innerHTML = html;
   codeEl.appendChild(cursorEl);
 }
+</script>
 
-/* typing schedule: line i starts at TYPE_START[i], types 1 char / CHAR_MS */
-const TYPE_START = [300, 1100, 1900, 2500, 3300, 4300, 5300, 6300, 7300, 8600, 9600, 11200, 14200];
-const CHAR_MS = 34;
-function updateTyping(t) {
-  typedLines = [];
-  curLineHtml = '';
-  for (let i = 0; i < CODE_LINES.length; i++) {
-    const start = TYPE_START[i];
-    const raw = CODE_LINES[i];
-    if (t < start) { curLineHtml = null; break; }
-    const n = Math.floor((t - start) / CHAR_MS);
-    if (n >= raw.length) {
-      typedLines.push(highlight(raw));
-      curLineHtml = '';
-      if (i === CODE_LINES.length - 1) curLineHtml = null;
-    } else {
-      curLineHtml = highlight(raw.slice(0, n));
-      break;
-    }
-  }
-  renderCode();
-}
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
-/* ================= canvas scene ================= */
-const cv = document.getElementById('scene');
-const ctx = cv.getContext('2d');
-let W = 0, H = 0, DPR = 1;
-let L = {};   // layout
-function resize() {
-  DPR = Math.min(window.devicePixelRatio || 1, 2);
-  W = window.innerWidth; H = window.innerHeight;
-  cv.width = W * DPR; cv.height = H * DPR;
-  cv.style.width = W + 'px'; cv.style.height = H + 'px';
-  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-  const wide = W >= 900;
-  const treeH = Math.min(H * 0.66, W * (wide ? 0.62 : 1.05));
-  L = {
-    cx: wide ? W * 0.47 : W * 0.5,
-    baseY: H * 0.90,
-    topY: H * 0.90 - treeH,
-    treeH: treeH,
-    baseR: treeH * 0.36
-  };
-  buildParticles();
-}
-window.addEventListener('resize', resize);
+/* ================= timeline (ms) ================= */
+const T_SPIRAL = [500, 3600];
+const T_GATHER = 3300;
+const T_GIFT   = [6800, 8800];
+const T_RIBBON = [9600, 13600];
+const T_HEART  = 12800;
+const T_CARD   = 15200;
 
-/* ---- tree radius profile: cone with scalloped pine layers ---- */
-function treeRadius(tf) { // tf: 0 at bottom, 1 at top
-  const cone = Math.pow(1 - tf, 1.12);
-  const scallop = 1 + 0.10 * Math.sin(tf * Math.PI * 7 + 0.6) * (1 - tf * 0.5);
-  return L.baseR * cone * scallop + L.baseR * 0.02;
-}
-function treePoint() {
-  const tf = Math.pow(Math.random(), 0.72);           // denser near bottom
-  const y = L.baseY - tf * L.treeH;
-  const maxR = treeRadius(tf);
-  const ang = Math.random() * Math.PI * 2;
-  const r = maxR * (0.30 + 0.70 * Math.sqrt(Math.random()));
-  return { x: L.cx + Math.cos(ang) * r, y: y + (Math.random() - 0.5) * L.treeH * 0.012 };
-}
-function helixPoint(s, extra) { // s: 0 top -> 1 bottom, spiral around tree
-  const tf = 1 - s;
-  const y = L.baseY - tf * L.treeH;
-  const r = treeRadius(tf) + (extra || 0);
-  const a = s * Math.PI * 2 * 3.1 + 0.8;
-  return { x: L.cx + Math.cos(a) * r, y: y };
-}
-function heartPoint(scale) {
-  const t = Math.random() * Math.PI * 2;
-  const x = 16 * Math.pow(Math.sin(t), 3);
-  const y = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
-  return { x: L.cx + x * scale, y: (L.topY - L.treeH * 0.055) - y * scale };
-}
-
-const PALETTE = [
-  [255, 255, 255], [255, 215, 234], [255, 178, 216],
-  [255, 158, 207], [255, 111, 174], [255, 194, 221]
-];
-function pickColor(w) {
-  const r = Math.random();
-  if (w === 'hot') return r < 0.5 ? PALETTE[4] : (r < 0.8 ? PALETTE[3] : PALETTE[5]);
-  return PALETTE[Math.floor(Math.pow(Math.random(), 1.4) * PALETTE.length)];
-}
-
-let treeP = [], ribbonP = [], heartP = [], sparkP = [], snowP = [];
-function buildParticles() {
-  treeP = [];
-  for (let i = 0; i < 2600; i++) {
-    const tgt = treePoint();
-    const s = Math.random();
-    const st = helixPoint(s, L.baseR * 0.12);
-    treeP.push({
-      tx: tgt.x, ty: tgt.y,
-      sx: st.x + (Math.random() - 0.5) * 30, sy: st.y + (Math.random() - 0.5) * 30,
-      delay: Math.random() * 2600, dur: 2400 + Math.random() * 1800,
-      size: 0.8 + Math.random() * 1.9, col: pickColor(),
-      ph: Math.random() * Math.PI * 2, sp: 1.2 + Math.random() * 2.6
-    });
-  }
-  ribbonP = [];
-  for (let i = 0; i < 420; i++) {
-    const s = Math.random();
-    const p = helixPoint(s, L.baseR * 0.045);
-    ribbonP.push({ x: p.x + (Math.random() - 0.5) * 7, y: p.y + (Math.random() - 0.5) * 7, s: s,
-      size: 1 + Math.random() * 2, col: pickColor('hot'), ph: Math.random() * Math.PI * 2, sp: 1.5 + Math.random() * 2.5 });
-  }
-  heartP = [];
-  const hs = L.treeH * 0.0075;
-  for (let i = 0; i < 300; i++) {
-    const tgt = heartPoint(hs);
-    heartP.push({ tx: tgt.x, ty: tgt.y,
-      sx: L.cx + (Math.random() - 0.5) * L.baseR * 0.7, sy: L.topY + Math.random() * L.treeH * 0.2,
-      delay: Math.random() * 700, dur: 1300 + Math.random() * 900,
-      size: 1 + Math.random() * 2, col: pickColor('hot'), ph: Math.random() * Math.PI * 2, sp: 1.5 + Math.random() * 2.5 });
-  }
-  sparkP = [];
-  for (let i = 0; i < 240; i++) {
-    sparkP.push({ s: Math.random(), off: (Math.random() - 0.5) * 46, born: 500 + Math.random() * 3100,
-      size: 0.7 + Math.random() * 1.6, col: pickColor(), ph: Math.random() * Math.PI * 2 });
-  }
-  snowP = [];
-  for (let i = 0; i < 150; i++) {
-    snowP.push({ x: Math.random() * W, y: Math.random() * H, r: 0.6 + Math.random() * 1.7,
-      v: 0.12 + Math.random() * 0.35, sway: Math.random() * Math.PI * 2, a: 0.15 + Math.random() * 0.4 });
-  }
-}
-
-/* ================= timeline ================= */
-const T_SPIRAL = [500, 3600];     // comet draws spiral
-const T_GATHER = [3300, 9800];    // dust gathers into tree
-const T_RIBBON = [9600, 13600];   // ribbon wraps
-const T_HEART  = [12800, 15600];  // heart forms
-const T_CARD   = 15200;           // blessing card fades in
+const TREE_H = 10, BASE_R = 3.55;
 let startTime = performance.now();
 let cardShown = false;
 
-function easeOut(p) { return 1 - Math.pow(1 - p, 3); }
-function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+const canvas = document.getElementById('scene');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+} catch (e) {
+  document.getElementById('nogl').style.display = 'grid';
+  throw e;
+}
+renderer.setClearColor(0x000000, 1);
 
-function drawGift(t) {
-  const p = clamp01((t - 6800) / 1800);
-  if (p <= 0) return;
-  const bw = L.baseR * 0.34, bh = bw * 0.72;
-  const x = L.cx - bw / 2, y = L.baseY - bh + L.treeH * 0.012;
-  ctx.save();
-  ctx.globalAlpha = p;
-  // ground light pool
-  const g = ctx.createRadialGradient(L.cx, L.baseY + 6, 4, L.cx, L.baseY + 6, L.baseR * 1.15);
-  g.addColorStop(0, 'rgba(255,150,205,0.30)');
-  g.addColorStop(0.55, 'rgba(255,111,174,0.12)');
-  g.addColorStop(1, 'rgba(255,111,174,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.ellipse(L.cx, L.baseY + 6, L.baseR * 1.15, L.baseR * 0.20, 0, 0, Math.PI * 2); ctx.fill();
-  // box
-  ctx.shadowColor = 'rgba(255,158,207,0.9)'; ctx.shadowBlur = 22 * p;
-  ctx.fillStyle = '#f7e8f1';
-  ctx.fillRect(x, y, bw, bh);
-  ctx.shadowBlur = 0;
-  ctx.fillStyle = '#ff8fc2';
-  ctx.fillRect(L.cx - bw * 0.07, y, bw * 0.14, bh);
-  ctx.fillRect(x, y + bh * 0.40, bw, bh * 0.17);
-  // bow
-  ctx.strokeStyle = '#ff8fc2'; ctx.lineWidth = Math.max(2, bw * 0.045);
-  ctx.beginPath(); ctx.ellipse(L.cx - bw * 0.11, y - bh * 0.10, bw * 0.11, bh * 0.13, -0.5, 0, Math.PI * 2); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(L.cx + bw * 0.11, y - bh * 0.10, bw * 0.11, bh * 0.13, 0.5, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
+camera.position.set(0, 5.4, 16.4);
+camera.lookAt(0, 4.7, 0);
+
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.15, 0.55, 0.05);
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+
+const world = new THREE.Group();
+scene.add(world);
+
+/* ================= textures ================= */
+function radialTexture(size, stops) {
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
+  for (const pair of stops) grad.addColorStop(pair[0], pair[1]);
+  g.fillStyle = grad; g.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
+}
+const softTex = radialTexture(64, [[0,'rgba(255,255,255,1)'],[0.25,'rgba(255,255,255,0.85)'],[0.6,'rgba(255,255,255,0.25)'],[1,'rgba(255,255,255,0)']]);
+function makeStarTexture() {
+  const s = 128, c = document.createElement('canvas'); c.width = c.height = s;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(s/2, s/2, 0, s/2, s/2, s/2);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.18, 'rgba(255,230,245,0.75)');
+  grad.addColorStop(0.5, 'rgba(255,180,220,0.18)');
+  grad.addColorStop(1, 'rgba(255,160,210,0)');
+  g.fillStyle = grad; g.fillRect(0, 0, s, s);
+  g.globalCompositeOperation = 'lighter';
+  const lg1 = g.createLinearGradient(s/2, 0, s/2, s);
+  lg1.addColorStop(0, 'rgba(255,255,255,0)'); lg1.addColorStop(0.5, 'rgba(255,255,255,0.85)'); lg1.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = lg1; g.fillRect(s/2 - 1.2, 4, 2.4, s - 8);
+  const lg2 = g.createLinearGradient(0, s/2, s, s/2);
+  lg2.addColorStop(0, 'rgba(255,255,255,0)'); lg2.addColorStop(0.5, 'rgba(255,255,255,0.85)'); lg2.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = lg2; g.fillRect(4, s/2 - 1.2, s - 8, 2.4);
+  return new THREE.CanvasTexture(c);
+}
+const starTex = makeStarTexture();
+const glowTex = radialTexture(256, [[0,'rgba(255,170,215,0.85)'],[0.4,'rgba(255,120,185,0.38)'],[1,'rgba(255,110,170,0)']]);
+
+/* ================= particle shader ================= */
+const VERT = [
+  'attribute vec3 aStart;',
+  'attribute vec3 aColor;',
+  'attribute float aSize;',
+  'attribute float aDelay;',
+  'attribute float aDur;',
+  'attribute float aPhase;',
+  'attribute float aSpeed;',
+  'uniform float uTime;',
+  'uniform float uStart;',
+  'uniform float uPR;',
+  'varying vec3 vColor;',
+  'varying float vAlpha;',
+  'void main() {',
+  '  float p = clamp((uTime - uStart - aDelay) / aDur, 0.0, 1.0);',
+  '  float e = 1.0 - pow(1.0 - p, 3.0);',
+  '  vec3 pos = mix(aStart, position, e);',
+  '  pos.y += sin(e * 3.14159) * 0.22;',
+  '  pos.x += sin(e * 3.14159 + aPhase) * 0.10;',
+  '  float tw = 0.62 + 0.38 * sin(uTime * 0.001 * aSpeed + aPhase);',
+  '  vColor = aColor;',
+  '  vAlpha = smoothstep(0.0, 0.05, p) * tw;',
+  '  vec4 mv = modelViewMatrix * vec4(pos, 1.0);',
+  '  gl_PointSize = aSize * uPR * (0.78 + 0.4 * tw) * (160.0 / -mv.z);',
+  '  gl_Position = projectionMatrix * mv;',
+  '}'
+].join('\n');
+const FRAG = [
+  'uniform sampler2D uMap;',
+  'varying vec3 vColor;',
+  'varying float vAlpha;',
+  'void main() {',
+  '  vec4 tex = texture2D(uMap, gl_PointCoord);',
+  '  gl_FragColor = vec4(vColor, 1.0) * tex * vAlpha;',
+  '}'
+].join('\n');
+function pointsMaterial(startMs, tex) {
+  return new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uStart: { value: startMs }, uPR: { value: 1 }, uMap: { value: tex || softTex } },
+    vertexShader: VERT, fragmentShader: FRAG,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+}
+function buildPoints(count, fill) {
+  const pos = new Float32Array(count * 3), start = new Float32Array(count * 3),
+        col = new Float32Array(count * 3), size = new Float32Array(count),
+        delay = new Float32Array(count), dur = new Float32Array(count),
+        phase = new Float32Array(count), speed = new Float32Array(count);
+  const o = {};
+  for (let i = 0; i < count; i++) {
+    fill(i, o);
+    pos[i*3] = o.tx; pos[i*3+1] = o.ty; pos[i*3+2] = o.tz;
+    start[i*3] = o.sx; start[i*3+1] = o.sy; start[i*3+2] = o.sz;
+    col[i*3] = o.col[0]; col[i*3+1] = o.col[1]; col[i*3+2] = o.col[2];
+    size[i] = o.size; delay[i] = o.delay; dur[i] = o.dur;
+    phase[i] = Math.random() * Math.PI * 2;
+    speed[i] = 1.1 + Math.random() * 2.8;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aStart', new THREE.BufferAttribute(start, 3));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aDelay', new THREE.BufferAttribute(delay, 1));
+  geo.setAttribute('aDur', new THREE.BufferAttribute(dur, 1));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+  geo.setAttribute('aSpeed', new THREE.BufferAttribute(speed, 1));
+  return geo;
 }
 
-function frame(now) {
+/* ================= shapes ================= */
+function treeRadius(tf) {
+  const cone = Math.pow(1 - tf, 1.12);
+  const scallop = 1 + 0.10 * Math.sin(tf * Math.PI * 7 + 0.6) * (1 - tf * 0.5);
+  return BASE_R * cone * scallop + BASE_R * 0.02;
+}
+function helixArr(s, extra) {
+  const tf = 1 - s;
+  const y = tf * TREE_H;
+  const r = treeRadius(tf) + (extra || 0);
+  const a = s * Math.PI * 2 * 3.1 + 0.8;
+  return [Math.cos(a) * r, y, Math.sin(a) * r];
+}
+class HelixCurve extends THREE.Curve {
+  constructor(extra) { super(); this.extra = extra || 0; }
+  getPoint(t, target) {
+    const tf = 1 - t;
+    const y = tf * TREE_H;
+    const r = treeRadius(tf) + this.extra;
+    const a = t * Math.PI * 2 * 3.1 + 0.8;
+    return (target || new THREE.Vector3()).set(Math.cos(a) * r, y, Math.sin(a) * r);
+  }
+}
+const PINK = {
+  white: [1.0, 0.98, 1.0], ice: [1.0, 0.90, 0.97], light: [1.0, 0.78, 0.90],
+  mid: [1.0, 0.62, 0.81], hot: [1.0, 0.44, 0.68]
+};
+function treeColor(rFrac) {
+  const r = Math.random();
+  if (rFrac < 0.45) return r < 0.55 ? PINK.white : (r < 0.85 ? PINK.ice : PINK.light);
+  return r < 0.45 ? PINK.light : (r < 0.8 ? PINK.mid : PINK.hot);
+}
+
+/* ---- tree body: dense glitter ---- */
+const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
+const TREE_COUNT = isMobile ? 24000 : 42000;
+const treeMat = pointsMaterial(T_GATHER);
+const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
+  const tf = Math.pow(Math.random(), 0.75);
+  const y = tf * TREE_H;
+  const maxR = treeRadius(tf);
+  const surface = Math.random() < 0.55;
+  const rFrac = surface ? 0.72 + 0.28 * Math.random() : 0.25 + 0.55 * Math.sqrt(Math.random());
+  const r = maxR * rFrac;
+  const a = Math.random() * Math.PI * 2;
+  o.tx = Math.cos(a) * r; o.ty = y + (Math.random() - 0.5) * 0.14; o.tz = Math.sin(a) * r;
+  const st = helixArr(Math.random(), 0.45);
+  o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
+  o.col = treeColor(rFrac);
+  o.size = 5.2 + Math.random() * 8.5;
+  o.delay = Math.random() * 2600;
+  o.dur = 2400 + Math.random() * 1800;
+});
+const treePts = new THREE.Points(treeGeo, treeMat);
+treePts.frustumCulled = false;
+world.add(treePts);
+
+/* ---- big sparkle stars on the tree ---- */
+const starMat = pointsMaterial(T_GATHER, starTex);
+const starGeo = buildPoints(isMobile ? 260 : 420, (i, o) => {
+  const tf = Math.pow(Math.random(), 0.8);
+  const y = tf * TREE_H;
+  const maxR = treeRadius(tf);
+  const r = maxR * (0.8 + 0.22 * Math.random());
+  const a = Math.random() * Math.PI * 2;
+  o.tx = Math.cos(a) * r; o.ty = y; o.tz = Math.sin(a) * r;
+  const st = helixArr(Math.random(), 0.45);
+  o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
+  o.col = Math.random() < 0.6 ? PINK.white : PINK.light;
+  o.size = 15 + Math.random() * 17;
+  o.delay = 800 + Math.random() * 2400;
+  o.dur = 2000 + Math.random() * 1500;
+});
+const starPts = new THREE.Points(starGeo, starMat);
+starPts.frustumCulled = false;
+world.add(starPts);
+
+/* ---- volumetric glows ---- */
+const coreGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const coreGlow = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 11.5), coreGlowMat);
+coreGlow.position.set(0, TREE_H * 0.48, -1.6);
+world.add(coreGlow);
+const groundGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const groundGlow = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 10.5), groundGlowMat);
+groundGlow.rotation.x = -Math.PI / 2;
+groundGlow.position.y = 0.02;
+world.add(groundGlow);
+
+/* ---- spiral intro: thin light tube + comet head ---- */
+const spiralCurve = new HelixCurve(0.45);
+const spiralGeo = new THREE.TubeGeometry(spiralCurve, 300, 0.022, 6, false);
+const spiralFull = spiralGeo.index.count;
+spiralGeo.setDrawRange(0, 0);
+const spiralMat = new THREE.MeshBasicMaterial({ color: 0xffc7e3, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false });
+const spiralTube = new THREE.Mesh(spiralGeo, spiralMat);
+spiralTube.frustumCulled = false;
+world.add(spiralTube);
+const comet = new THREE.Sprite(new THREE.SpriteMaterial({ map: starTex, color: 0xffe9f6, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+comet.scale.set(2.6, 2.6, 1);
+world.add(comet);
+const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffb9dd, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
+flare.scale.set(7.5, 0.55, 1);
+world.add(flare);
+
+/* ---- ribbon: two nested glowing tubes + sparkles ---- */
+const ribbonCurve = new HelixCurve(0.10);
+function ribbonTube(radius, color, opacity) {
+  const geo = new THREE.TubeGeometry(ribbonCurve, 340, radius, 10, false);
+  const mat = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: opacity, blending: THREE.AdditiveBlending, depthWrite: false });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.userData.fullCount = geo.index.count;
+  geo.setDrawRange(0, 0);
+  world.add(mesh);
+  return mesh;
+}
+const ribbonOuter = ribbonTube(0.17, 0xff6fae, 0.50);
+const ribbonInner = ribbonTube(0.075, 0xffdcef, 0.9);
+
+const ribbonSparkMat = pointsMaterial(T_RIBBON[0]);
+const ribbonSparkGeo = buildPoints(isMobile ? 500 : 900, (i, o) => {
+  const s = Math.random();
+  const p = helixArr(s, 0.10);
+  o.tx = p[0] + (Math.random() - 0.5) * 0.16; o.ty = p[1] + (Math.random() - 0.5) * 0.16; o.tz = p[2] + (Math.random() - 0.5) * 0.16;
+  o.sx = o.tx; o.sy = o.ty; o.sz = o.tz;
+  o.col = Math.random() < 0.5 ? PINK.hot : PINK.light;
+  o.size = 6 + Math.random() * 8;
+  o.delay = s * (T_RIBBON[1] - T_RIBBON[0]) * 0.92;
+  o.dur = 300;
+});
+const ribbonSpark = new THREE.Points(ribbonSparkGeo, ribbonSparkMat);
+ribbonSpark.frustumCulled = false;
+world.add(ribbonSpark);
+
+/* ---- heart: filled glitter heart at the top ---- */
+function heartXY(u) { // u in [0, 2π]
+  const x = 16 * Math.pow(Math.sin(u), 3);
+  const y = 13 * Math.cos(u) - 5 * Math.cos(2 * u) - 2 * Math.cos(3 * u) - Math.cos(4 * u);
+  return [x, y];
+}
+const heartPoly = [];
+for (let a = 0; a < Math.PI * 2; a += 0.05) heartPoly.push(heartXY(a));
+function inHeart(x, y) {
+  let inside = false;
+  for (let i = 0, j = heartPoly.length - 1; i < heartPoly.length; j = i++) {
+    const xi = heartPoly[i][0], yi = heartPoly[i][1];
+    const xj = heartPoly[j][0], yj = heartPoly[j][1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+const HEART_SCALE = 0.052, HEART_Y = TREE_H + 0.62;
+const heartMat = pointsMaterial(T_HEART, starTex);
+const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
+  let x = 0, y = 0;
+  if (i % 4 === 0) { // outline quarter
+    const pt = heartXY(Math.random() * Math.PI * 2);
+    x = pt[0]; y = pt[1];
+  } else {
+    do { x = (Math.random() * 2 - 1) * 17; y = (Math.random() * 2 - 1) * 17; } while (!inHeart(x, y));
+  }
+  o.tx = x * HEART_SCALE; o.ty = HEART_Y + y * HEART_SCALE; o.tz = (Math.random() - 0.5) * 0.14;
+  o.sx = (Math.random() - 0.5) * 2.4; o.sy = TREE_H - 0.4 + Math.random() * 1.6; o.sz = (Math.random() - 0.5) * 2.4;
+  o.col = Math.random() < 0.45 ? PINK.hot : (Math.random() < 0.7 ? PINK.mid : PINK.light);
+  o.size = 9 + Math.random() * 11;
+  o.delay = Math.random() * 700;
+  o.dur = 1300 + Math.random() * 900;
+});
+const heartPts = new THREE.Points(heartGeo, heartMat);
+heartPts.frustumCulled = false;
+world.add(heartPts);
+const heartGlowMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+const heartGlow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), heartGlowMat);
+heartGlow.position.set(0, HEART_Y, -0.4);
+world.add(heartGlow);
+
+/* ---- gift box ---- */
+const gift = new THREE.Group();
+const giftMats = [];
+function giftMat(color) {
+  const m = new THREE.MeshBasicMaterial({ color: color, transparent: true, opacity: 0 });
+  giftMats.push(m);
+  return m;
+}
+const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.68, 0.95), giftMat(0xf7e8f1));
+boxMesh.position.y = 0.34;
+gift.add(boxMesh);
+const ribV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.70, 0.97), giftMat(0xff8fc2));
+ribV.position.y = 0.35;
+gift.add(ribV);
+const ribH = new THREE.Mesh(new THREE.BoxGeometry(0.97, 0.70, 0.16), giftMat(0xff8fc2));
+ribH.position.y = 0.35;
+gift.add(ribH);
+const bowGeo = new THREE.TorusGeometry(0.13, 0.045, 8, 18);
+const bowL = new THREE.Mesh(bowGeo, giftMat(0xff8fc2));
+bowL.position.set(-0.13, 0.76, 0); bowL.rotation.z = 0.5;
+gift.add(bowL);
+const bowR = new THREE.Mesh(bowGeo, giftMats[giftMats.length - 1]);
+bowR.position.set(0.13, 0.76, 0); bowR.rotation.z = -0.5;
+gift.add(bowR);
+world.add(gift);
+
+/* ---- snow ---- */
+const SNOW_COUNT = isMobile ? 220 : 380;
+const snowPos = new Float32Array(SNOW_COUNT * 3);
+const snowVel = new Float32Array(SNOW_COUNT * 2);
+for (let i = 0; i < SNOW_COUNT; i++) {
+  snowPos[i*3] = (Math.random() - 0.5) * 30;
+  snowPos[i*3+1] = Math.random() * 16;
+  snowPos[i*3+2] = (Math.random() - 0.5) * 14;
+  snowVel[i*2] = 0.25 + Math.random() * 0.5;
+  snowVel[i*2+1] = Math.random() * Math.PI * 2;
+}
+const snowGeo = new THREE.BufferGeometry();
+snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
+const snowMat = new THREE.PointsMaterial({ size: 0.09, map: softTex, transparent: true, opacity: 0.65, depthWrite: false, color: 0xffffff, sizeAttenuation: true });
+const snow = new THREE.Points(snowGeo, snowMat);
+snow.frustumCulled = false;
+scene.add(snow);
+
+/* ================= layout / resize ================= */
+function layout() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const pr = Math.min(window.devicePixelRatio || 1, 1.75);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(w, h);
+  composer.setPixelRatio(pr);
+  composer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  const wide = w >= 900;
+  world.position.x = wide ? -1.15 : 0;
+  world.position.y = wide ? -0.55 : 0.35;
+  world.scale.setScalar(wide ? 1 : Math.min(1, (w / h) * 1.25));
+  for (const m of [treeMat, starMat, ribbonSparkMat, heartMat]) m.uniforms.uPR.value = pr;
+}
+window.addEventListener('resize', layout);
+layout();
+
+/* ================= animation ================= */
+function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+function animate(now) {
+  requestAnimationFrame(animate);
   const t = now - startTime;
-  ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
 
   updateTyping(t);
-  if (t > T_CARD && !cardShown) { cardShown = true; document.getElementById('card').classList.add('show'); }
+  if (t > T_CARD && !cardShown) {
+    cardShown = true;
+    document.getElementById('card').classList.add('show');
+  }
   if (t > T_CARD + 2600) document.getElementById('hint').classList.add('show');
 
-  /* snow (behind everything) */
-  ctx.save();
-  for (const s of snowP) {
-    s.y += s.v; s.x += Math.sin(now / 1600 + s.sway) * 0.18;
-    if (s.y > H + 4) { s.y = -4; s.x = Math.random() * W; }
-    ctx.globalAlpha = s.a;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.restore();
+  for (const m of [treeMat, starMat, ribbonSparkMat, heartMat]) m.uniforms.uTime.value = t;
 
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-
-  /* spiral sparkles (linger, then fade as tree forms) */
-  const gatherP = clamp01((t - T_GATHER[0]) / (T_GATHER[1] - T_GATHER[0]));
-  for (const p of sparkP) {
-    if (t < p.born) continue;
-    const pos = helixPoint(p.s, L.baseR * 0.10);
-    const tw = 0.5 + 0.5 * Math.sin(now / 300 + p.ph);
-    ctx.globalAlpha = (1 - gatherP * 0.85) * (0.25 + 0.55 * tw);
-    ctx.fillStyle = 'rgb(' + p.col[0] + ',' + p.col[1] + ',' + p.col[2] + ')';
-    ctx.beginPath(); ctx.arc(pos.x + p.off * 0.4, pos.y + p.off * 0.3, p.size, 0, Math.PI * 2); ctx.fill();
+  // spiral intro
+  const sp = clamp01((t - T_SPIRAL[0]) / (T_SPIRAL[1] - T_SPIRAL[0]));
+  spiralGeo.setDrawRange(0, Math.floor(spiralFull * sp));
+  spiralMat.opacity = 0.9 * (1 - clamp01((t - T_GATHER - 600) / 1600));
+  if (sp > 0 && sp < 1) {
+    const head = spiralCurve.getPoint(sp);
+    comet.position.copy(head);
+    flare.position.copy(head);
+    comet.material.opacity = 1;
+    flare.material.opacity = 0.55;
+  } else {
+    comet.material.opacity = Math.max(0, 1 - (t - T_SPIRAL[1]) / 400);
+    flare.material.opacity = Math.max(0, 0.55 * (1 - (t - T_SPIRAL[1]) / 400));
+    if (sp >= 1) { const head = spiralCurve.getPoint(1); comet.position.copy(head); flare.position.copy(head); }
   }
 
-  /* comet drawing the spiral */
-  if (t >= T_SPIRAL[0] && t <= T_SPIRAL[1] + 500) {
-    const s = clamp01((t - T_SPIRAL[0]) / (T_SPIRAL[1] - T_SPIRAL[0]));
-    ctx.lineCap = 'round';
-    for (let k = 26; k >= 1; k--) {
-      const s2 = s - k * 0.006;
-      if (s2 < 0) continue;
-      const a = helixPoint(s2, L.baseR * 0.10), b = helixPoint(Math.min(1, s2 + 0.006), L.baseR * 0.10);
-      ctx.strokeStyle = 'rgba(255,170,220,' + (0.05 + (26 - k) * 0.028) + ')';
-      ctx.lineWidth = 1 + (26 - k) * 0.16;
-      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
-    }
-    const head = helixPoint(s, L.baseR * 0.10);
-    const hg = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, 30);
-    hg.addColorStop(0, 'rgba(255,240,250,0.95)');
-    hg.addColorStop(0.25, 'rgba(255,158,207,0.55)');
-    hg.addColorStop(1, 'rgba(255,111,174,0)');
-    ctx.globalAlpha = 1; ctx.fillStyle = hg;
-    ctx.beginPath(); ctx.arc(head.x, head.y, 30, 0, Math.PI * 2); ctx.fill();
-    // horizontal lens flare
-    ctx.globalAlpha = 0.5;
-    const fg = ctx.createLinearGradient(head.x - 90, 0, head.x + 90, 0);
-    fg.addColorStop(0, 'rgba(255,158,207,0)');
-    fg.addColorStop(0.5, 'rgba(255,200,230,0.8)');
-    fg.addColorStop(1, 'rgba(255,158,207,0)');
-    ctx.fillStyle = fg;
-    ctx.fillRect(head.x - 90, head.y - 1.2, 180, 2.4);
-  }
+  // glows + gift
+  coreGlowMat.opacity = 0.42 * clamp01((t - T_GATHER) / 5000);
+  groundGlowMat.opacity = 0.55 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
+  const gp = clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
+  for (const m of giftMats) m.opacity = gp;
 
-  /* tree particles */
-  for (const p of treeP) {
-    const lp = clamp01((t - T_GATHER[0] - p.delay) / p.dur);
-    const e = easeOut(lp);
-    const arc = Math.sin(e * Math.PI) * 26;
-    const x = p.sx + (p.tx - p.sx) * e;
-    const y = p.sy + (p.ty - p.sy) * e - arc * 0.4;
-    const tw = 0.55 + 0.45 * Math.sin(now / 340 * p.sp + p.ph);
-    ctx.globalAlpha = Math.min(1, lp * 3) * (0.35 + 0.65 * tw);
-    ctx.fillStyle = 'rgb(' + p.col[0] + ',' + p.col[1] + ',' + p.col[2] + ')';
-    ctx.beginPath(); ctx.arc(x, y, p.size * (0.75 + 0.45 * tw), 0, Math.PI * 2); ctx.fill();
-    if (tw > 0.965 && lp >= 1) { // occasional sparkle cross
-      ctx.globalAlpha = 0.5;
-      const r = p.size * 4.2;
-      ctx.fillRect(x - r, y - 0.7, r * 2, 1.4);
-      ctx.fillRect(x - 0.7, y - r, 1.4, r * 2);
-    }
-  }
-
-  /* ribbon: glowing band revealed progressively */
+  // ribbon reveal
   const rp = clamp01((t - T_RIBBON[0]) / (T_RIBBON[1] - T_RIBBON[0]));
-  if (rp > 0) {
-    const steps = Math.floor(160 * rp);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const pass of [{ w: L.baseR * 0.085, col: 'rgba(255,111,174,0.55)', blur: 20 },
-                        { w: L.baseR * 0.045, col: 'rgba(255,158,207,0.85)', blur: 10 },
-                        { w: L.baseR * 0.016, col: 'rgba(255,235,247,0.95)', blur: 0 }]) {
-      ctx.beginPath();
-      for (let i = 0; i <= steps; i++) {
-        const pt = helixPoint((i / 160) * 0.985 + 0.008, L.baseR * 0.045);
-        if (i === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
-      }
-      ctx.strokeStyle = pass.col; ctx.lineWidth = Math.max(1.2, pass.w);
-      ctx.shadowColor = 'rgba(255,111,174,0.9)'; ctx.shadowBlur = pass.blur;
-      ctx.stroke();
-    }
-    ctx.shadowBlur = 0;
-    for (const p of ribbonP) {
-      if (p.s > rp) continue;
-      const tw = 0.5 + 0.5 * Math.sin(now / 300 * p.sp + p.ph);
-      ctx.globalAlpha = 0.35 + 0.6 * tw;
-      ctx.fillStyle = 'rgb(' + p.col[0] + ',' + p.col[1] + ',' + p.col[2] + ')';
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
-    }
-  }
+  const rCount = Math.floor(ribbonOuter.userData.fullCount * rp);
+  ribbonOuter.geometry.setDrawRange(0, rCount);
+  ribbonInner.geometry.setDrawRange(0, rCount);
 
-  /* heart at the top */
-  const hp = clamp01((t - T_HEART[0]) / (T_HEART[1] - T_HEART[0]));
-  if (hp > 0) {
-    // soft heart glow outline
-    ctx.save();
-    ctx.globalAlpha = 0.30 * hp;
-    ctx.strokeStyle = '#ff8fc2'; ctx.lineWidth = 2;
-    ctx.shadowColor = '#ff6fae'; ctx.shadowBlur = 16;
-    const hs = L.treeH * 0.0075;
-    ctx.beginPath();
-    for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.08) {
-      const x = 16 * Math.pow(Math.sin(a), 3);
-      const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
-      const px = L.cx + x * hs, py = (L.topY - L.treeH * 0.055) - y * hs;
-      if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    }
-    ctx.stroke(); ctx.restore();
-    for (const p of heartP) {
-      const lp = clamp01((t - T_HEART[0] - p.delay) / p.dur);
-      const e = easeOut(lp);
-      const x = p.sx + (p.tx - p.sx) * e;
-      const y = p.sy + (p.ty - p.sy) * e;
-      const tw = 0.55 + 0.45 * Math.sin(now / 320 * p.sp + p.ph);
-      ctx.globalAlpha = Math.min(1, lp * 3) * (0.4 + 0.6 * tw);
-      ctx.fillStyle = 'rgb(' + p.col[0] + ',' + p.col[1] + ',' + p.col[2] + ')';
-      ctx.beginPath(); ctx.arc(x, y, p.size * (0.8 + 0.4 * tw), 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  ctx.restore();
+  // heart glow
+  heartGlowMat.opacity = 0.5 * clamp01((t - T_HEART - 900) / 1500);
 
-  drawGift(t);
-  requestAnimationFrame(frame);
+  // snow
+  const arr = snowGeo.attributes.position.array;
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    arr[i*3+1] -= snowVel[i*2] * 0.016;
+    arr[i*3] += Math.sin(now * 0.0006 + snowVel[i*2+1]) * 0.0035;
+    if (arr[i*3+1] < -0.5) { arr[i*3+1] = 15.5; arr[i*3] = (Math.random() - 0.5) * 30; }
+  }
+  snowGeo.attributes.position.needsUpdate = true;
+
+  // gentle camera breathing
+  camera.position.x = Math.sin(now * 0.00011) * 0.35;
+  camera.lookAt(world.position.x, 4.7 + world.position.y, 0);
+
+  composer.render();
 }
+requestAnimationFrame(animate);
 
-document.getElementById('scene').addEventListener('click', () => {
+/* replay */
+canvas.addEventListener('click', () => {
   startTime = performance.now();
   cardShown = false;
   document.getElementById('card').classList.remove('show');
   document.getElementById('hint').classList.remove('show');
-  buildParticles();
 });
-
-resize();
-requestAnimationFrame(frame);
 </script>
 </body>
 </html>
