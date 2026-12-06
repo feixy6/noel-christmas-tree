@@ -178,7 +178,7 @@ camera.lookAt(0, 4.7, 0);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.35, 0.55);
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.35, 0.7);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -324,7 +324,7 @@ function treeColor(rFrac) {
 /* ---- tree body: dense glitter ---- */
 const isMobile = Math.min(window.innerWidth, window.innerHeight) < 700;
 const TREE_COUNT = isMobile ? 18000 : 30000;
-const treeMat = pointsMaterial(T_GATHER, null, 0.62);
+const treeMat = pointsMaterial(T_GATHER, null, 0.55);
 const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
   const tf = Math.pow(Math.random(), 1.15);
   const y = tf * TREE_H;
@@ -337,7 +337,7 @@ const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
   const st = helixArr(Math.random(), 0.45);
   o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
   const base = treeColor(rFrac);
-  const cd = 1 - 0.45 * tf * tf;
+  const cd = 0.30 + 0.70 * (Math.pow(1 - tf, 1.35) + 0.02);
   o.col = [base[0] * cd, base[1] * cd, base[2] * cd];
   o.size = (0.5 + Math.random() * 0.85) * (1 - 0.3 * tf);
   o.delay = Math.random() * 2600;
@@ -349,8 +349,8 @@ world.add(treePts);
 
 /* ---- big sparkle stars on the tree ---- */
 const starMat = pointsMaterial(T_GATHER, starTex);
-const starGeo = buildPoints(isMobile ? 260 : 420, (i, o) => {
-  const tf = Math.pow(Math.random(), 0.8);
+const starGeo = buildPoints(isMobile ? 200 : 300, (i, o) => {
+  const tf = Math.pow(Math.random(), 1.3);
   const y = tf * TREE_H;
   const maxR = treeRadius(tf);
   const r = maxR * (0.8 + 0.22 * Math.random());
@@ -359,7 +359,7 @@ const starGeo = buildPoints(isMobile ? 260 : 420, (i, o) => {
   const st = helixArr(Math.random(), 0.45);
   o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
   o.col = Math.random() < 0.6 ? PINK.white : PINK.light;
-  o.size = 1.7 + Math.random() * 1.6;
+  o.size = 1.4 + Math.random() * 1.2;
   o.delay = 800 + Math.random() * 2400;
   o.dur = 2000 + Math.random() * 1500;
 });
@@ -442,8 +442,8 @@ function inHeart(x, y) {
   return inside;
 }
 const HEART_SCALE = 0.052, HEART_Y = TREE_H + 0.52;
-const heartMat = pointsMaterial(T_HEART, starTex);
-const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
+const heartMat = pointsMaterial(T_HEART, softTex, 0.55);
+const heartGeo = buildPoints(isMobile ? 550 : 900, (i, o) => {
   let x = 0, y = 0;
   if (i % 4 === 0) { // outline quarter
     const pt = heartXY(Math.random() * Math.PI * 2);
@@ -454,7 +454,7 @@ const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
   o.tx = x * HEART_SCALE; o.ty = HEART_Y + y * HEART_SCALE; o.tz = (Math.random() - 0.5) * 0.14;
   o.sx = (Math.random() - 0.5) * 2.4; o.sy = TREE_H - 0.4 + Math.random() * 1.6; o.sz = (Math.random() - 0.5) * 2.4;
   o.col = Math.random() < 0.45 ? PINK.hot : (Math.random() < 0.7 ? PINK.mid : PINK.light);
-  o.size = 0.85 + Math.random() * 1.1;
+  o.size = 0.7 + Math.random() * 0.8;
   o.delay = Math.random() * 700;
   o.dur = 1300 + Math.random() * 900;
 });
@@ -474,7 +474,7 @@ function giftMat(color) {
   giftMats.push(m);
   return m;
 }
-const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.68, 0.95), giftMat(0xf7e8f1));
+const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.68, 0.95), giftMat(0xdcc3d2));
 boxMesh.position.y = 0.34;
 gift.add(boxMesh);
 const ribV = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.70, 0.97), giftMat(0xff8fc2));
@@ -567,7 +567,7 @@ function animate(now) {
 
   // glows + gift
   coreGlowMat.opacity = NO_GLOW ? 0 : 0.15 * clamp01((t - T_GATHER) / 5000);
-  groundGlowMat.opacity = NO_GLOW ? 0 : 0.4 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
+  groundGlowMat.opacity = NO_GLOW ? 0 : 0.3 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   const gp = clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   for (const m of giftMats) m.opacity = gp;
 
