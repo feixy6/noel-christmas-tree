@@ -178,7 +178,7 @@ camera.lookAt(0, 4.7, 0);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.15, 0.55, 0.05);
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.95, 0.55, 0.05);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -240,7 +240,7 @@ const VERT = [
   '  vColor = aColor;',
   '  vAlpha = smoothstep(0.0, 0.05, p) * tw;',
   '  vec4 mv = modelViewMatrix * vec4(pos, 1.0);',
-  '  gl_PointSize = aSize * uPR * (0.78 + 0.4 * tw) * (160.0 / -mv.z);',
+  '  gl_PointSize = min(aSize * uPR * (0.78 + 0.4 * tw) * (160.0 / -mv.z), 90.0 * uPR);',
   '  gl_Position = projectionMatrix * mv;',
   '}'
 ].join('\n');
@@ -336,7 +336,7 @@ const treeGeo = buildPoints(TREE_COUNT, (i, o) => {
   const st = helixArr(Math.random(), 0.45);
   o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
   o.col = treeColor(rFrac);
-  o.size = 5.2 + Math.random() * 8.5;
+  o.size = 0.5 + Math.random() * 0.85;
   o.delay = Math.random() * 2600;
   o.dur = 2400 + Math.random() * 1800;
 });
@@ -356,7 +356,7 @@ const starGeo = buildPoints(isMobile ? 260 : 420, (i, o) => {
   const st = helixArr(Math.random(), 0.45);
   o.sx = st[0]; o.sy = st[1]; o.sz = st[2];
   o.col = Math.random() < 0.6 ? PINK.white : PINK.light;
-  o.size = 15 + Math.random() * 17;
+  o.size = 1.7 + Math.random() * 1.6;
   o.delay = 800 + Math.random() * 2400;
   o.dur = 2000 + Math.random() * 1500;
 });
@@ -413,7 +413,7 @@ const ribbonSparkGeo = buildPoints(isMobile ? 500 : 900, (i, o) => {
   o.tx = p[0] + (Math.random() - 0.5) * 0.16; o.ty = p[1] + (Math.random() - 0.5) * 0.16; o.tz = p[2] + (Math.random() - 0.5) * 0.16;
   o.sx = o.tx; o.sy = o.ty; o.sz = o.tz;
   o.col = Math.random() < 0.5 ? PINK.hot : PINK.light;
-  o.size = 6 + Math.random() * 8;
+  o.size = 0.55 + Math.random() * 0.8;
   o.delay = s * (T_RIBBON[1] - T_RIBBON[0]) * 0.92;
   o.dur = 300;
 });
@@ -451,7 +451,7 @@ const heartGeo = buildPoints(isMobile ? 700 : 1200, (i, o) => {
   o.tx = x * HEART_SCALE; o.ty = HEART_Y + y * HEART_SCALE; o.tz = (Math.random() - 0.5) * 0.14;
   o.sx = (Math.random() - 0.5) * 2.4; o.sy = TREE_H - 0.4 + Math.random() * 1.6; o.sz = (Math.random() - 0.5) * 2.4;
   o.col = Math.random() < 0.45 ? PINK.hot : (Math.random() < 0.7 ? PINK.mid : PINK.light);
-  o.size = 9 + Math.random() * 11;
+  o.size = 0.85 + Math.random() * 1.1;
   o.delay = Math.random() * 700;
   o.dur = 1300 + Math.random() * 900;
 });
@@ -558,7 +558,7 @@ function animate(now) {
   }
 
   // glows + gift
-  coreGlowMat.opacity = 0.42 * clamp01((t - T_GATHER) / 5000);
+  coreGlowMat.opacity = 0.34 * clamp01((t - T_GATHER) / 5000);
   groundGlowMat.opacity = 0.55 * clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   const gp = clamp01((t - T_GIFT[0]) / (T_GIFT[1] - T_GIFT[0]));
   for (const m of giftMats) m.opacity = gp;
